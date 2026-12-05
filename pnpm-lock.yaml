@@ -221,7 +221,7 @@ catalogs:
       version: 9.1.7
     knip:
       specifier: ^6.0.0
-      version: 6.51.0
+      version: 6.51.1
     tinyglobby:
       specifier: ^0.2.15
       version: 0.2.17
@@ -293,7 +293,7 @@ importers:
         version: 9.1.7
       knip:
         specifier: 'catalog:'
-        version: 6.51.0(@clack/prompts@1.8.1)
+        version: 6.51.1(@clack/prompts@1.8.1)
       tinyglobby:
         specifier: 'catalog:'
         version: 0.2.17
@@ -3443,8 +3443,8 @@ packages:
   globrex@0.1.2:
     resolution: {integrity: sha512-uHJgbwAMwNFf5mLst7IWLNg14x1CkeqglJb/K3doi4dw6q2IvAAmM/Y81kevy83wP+Sst+nutFTYOGg3d1lsxg==}
 
-  globster@1.0.0:
-    resolution: {integrity: sha512-APS1ERVB06jZGI7HCr323vfva/KBXaZSPruNagnawp6UnKyGR823oVCRDAwETTHd7EI73outBLz2WNfUdS15+Q==}
+  globster@1.0.1:
+    resolution: {integrity: sha512-vQKXkjX2W/gG5tm4ONpQTQe/7kDnij4Zb7M+QD7px80jVo9xZLwep2jz3UuYvY18WrsJkzKPGafp1nvwshe/0w==}
     engines: {node: ^20.19.0 || >=22.12.0}
 
   graceful-fs@4.2.11:
@@ -3623,8 +3623,8 @@ packages:
   keyv@5.6.0:
     resolution: {integrity: sha512-CYDD3SOtsHtyXeEORYRx2qBtpDJFjRTGXUtmNEMGyzYOKj1TE3tycdlho7kA1Ufx9OYWZzg52QFBGALTirzDSw==}
 
-  knip@6.51.0:
-    resolution: {integrity: sha512-+19Qmu6w5V2WuTWONNQQ3viybzAQf1Tq/GwvQMCPDGfytNrd8UfNms8P1YpeynticVRp308dCyT3dQ+DpJTX3A==}
+  knip@6.51.1:
+    resolution: {integrity: sha512-708u8ARC50tYA/dwMrLFWwD7LeD/FQOX7uO8p2Ms9pY0xHSUtpinClv5laFTPj9dig1uHOrHKNAexOA6bADl0w==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
 
@@ -7732,7 +7732,7 @@ snapshots:
 
   globrex@0.1.2: {}
 
-  globster@1.0.0:
+  globster@1.0.1:
     dependencies:
       picomatch: 4.0.7
 
@@ -7860,11 +7860,11 @@ snapshots:
     dependencies:
       '@keyv/serialize': 1.1.1
 
-  knip@6.51.0(@clack/prompts@1.8.1):
+  knip@6.51.1(@clack/prompts@1.8.1):
     dependencies:
       formatly: 0.12.3(@clack/prompts@1.8.1)
       get-tsconfig: 4.14.3
-      globster: 1.0.0
+      globster: 1.0.1
       jiti: 2.7.0
       oxc-parser: 0.161.0
       oxc-resolver: 11.24.2
