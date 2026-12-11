@@ -558,16 +558,16 @@
         },
         {
             "name": "craftcms/ckeditor",
-            "version": "5.11.0",
+            "version": "5.11.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/craftcms/ckeditor.git",
-                "reference": "392390c00ea038dd9d947fbe48989854c921c7df"
+                "reference": "9b4326d80175a65b05483054d306efacf4b1a54d"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/craftcms/ckeditor/zipball/392390c00ea038dd9d947fbe48989854c921c7df",
-                "reference": "392390c00ea038dd9d947fbe48989854c921c7df",
+                "url": "https://api.github.com/repos/craftcms/ckeditor/zipball/9b4326d80175a65b05483054d306efacf4b1a54d",
+                "reference": "9b4326d80175a65b05483054d306efacf4b1a54d",
                 "shasum": ""
             },
             "require": {
@@ -583,7 +583,8 @@
                 "codeception/module-yii2": "^1.1.9",
                 "craftcms/ecs": "dev-main",
                 "craftcms/phpstan": "dev-main",
-                "craftcms/rector": "dev-main",
+                "mspirkov/yii2-phpstan": "^0.21.0",
+                "phpstan/phpstan": "^2.4",
                 "vlucas/phpdotenv": "^5.5"
             },
             "type": "craft-plugin",
@@ -622,8 +623,8 @@
                 "rss": "https://github.com/craftcms/ckeditor/commits/5.x.atom",
                 "source": "https://github.com/craftcms/ckeditor"
             },
-            "time": "2026-12-03T00:03:55+00:00",
-            "published-time": "2026-12-03T00:04:02+00:00"
+            "time": "2026-12-08T19:47:27+00:00",
+            "published-time": "2026-12-08T19:47:34+00:00"
         },
         {
             "name": "craftcms/cms",
