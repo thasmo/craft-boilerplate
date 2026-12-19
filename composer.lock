@@ -11056,16 +11056,16 @@
         },
         {
             "name": "symplify/easy-coding-standard",
-            "version": "13.3.26",
+            "version": "13.3.27",
             "source": {
                 "type": "git",
                 "url": "https://github.com/ecsphp/ecs.git",
-                "reference": "467111eb0caee0b80167c75a4aef167c11c51b66"
+                "reference": "1376e3fec2ffa10083f586b2dd21ccc94c31d61a"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/ecsphp/ecs/zipball/467111eb0caee0b80167c75a4aef167c11c51b66",
-                "reference": "467111eb0caee0b80167c75a4aef167c11c51b66",
+                "url": "https://api.github.com/repos/ecsphp/ecs/zipball/1376e3fec2ffa10083f586b2dd21ccc94c31d61a",
+                "reference": "1376e3fec2ffa10083f586b2dd21ccc94c31d61a",
                 "shasum": ""
             },
             "require": {
@@ -11098,10 +11098,10 @@
             ],
             "support": {
                 "issues": "https://github.com/ecsphp/ecs/issues",
-                "source": "https://github.com/ecsphp/ecs/tree/13.3.26"
+                "source": "https://github.com/ecsphp/ecs/tree/13.3.27"
             },
-            "time": "2026-12-11T20:52:14+00:00",
-            "published-time": "2026-12-11T20:52:22+00:00"
+            "time": "2026-12-18T13:22:17+00:00",
+            "published-time": "2026-12-18T13:22:25+00:00"
         },
         {
             "name": "vincentlanglet/twig-cs-fixer",
