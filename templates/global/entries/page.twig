@@ -6,17 +6,17 @@
 	{% set section = entry.section.handle|lower %}
 
 	{% for block in entry.content %}
-		{% set type = block.type.handle|replace({'content_': ''})|lower %}
+		{% set type = block.type.handle|replace({content_: ''})|lower %}
 
-		{% include [
+		{{ include([
 			'blocks/' ~ section ~ '/' ~ type ~ '.twig',
 			'blocks/' ~ type ~ '.twig',
-		] with {
-			block,
-		} only %}
+		], {
+			block: block,
+		}, false) }}
 	{% endfor %}
 {% endblock %}
 
 {% block aside %}
-	{% include 'sections/newsletter.twig' only %}
+	{{ include('sections/newsletter.twig', [], false) }}
 {% endblock %}
