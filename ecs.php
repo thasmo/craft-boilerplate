@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Symplify\EasyCodingStandard\Config\ECSConfig;
+use Symplify\EasyCodingStandard\ValueObject\Option;
 
 return ECSConfig::configure()
 	->withPaths([
@@ -13,5 +14,5 @@ return ECSConfig::configure()
 	->withRootFiles()
 	->withFileExtensions(['php'])
 	->withPreparedSets(psr12: true)
-	->withEditorConfig()
+	->withSpacing(Option::INDENTATION_TAB, "\n")
 	->withParallel();
