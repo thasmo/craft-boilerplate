@@ -39,7 +39,9 @@ export default defineConfig({
 		[
 			RULES['bg-current'],
 			([, opacity]) => {
-				const percent = opacity ? Math.min(Math.max(Number(opacity), 0), 100) : 100;
+				const percent = opacity
+					? Math.min(Math.max(Number(opacity), 0), 100)
+					: 100;
 
 				return {
 					'background-color': `color-mix(in srgb, currentColor ${percent}%, transparent)`,

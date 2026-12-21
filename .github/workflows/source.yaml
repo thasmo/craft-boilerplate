@@ -24,7 +24,7 @@ jobs:
           cache: true
           node-version-file: .nvmrc
       - name: lint source
-        run: vp lint
+        run: vpr lint
   build:
     name: build source
     runs-on: ubuntu-latest
