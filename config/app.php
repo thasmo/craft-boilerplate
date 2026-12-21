@@ -19,7 +19,7 @@ return [
 			$config['writeYamlAutomatically'] = Craft::$app->config->general->devMode;
 			return Craft::createObject($config);
 		},
-		'mailer' => function() {
+		'mailer' => function () {
 			$config = App::mailerConfig();
 
 			if (Craft::$app->getConfig()->getGeneral()->devMode) {

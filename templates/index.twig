@@ -3,9 +3,9 @@
 {% set section = entry.section.handle|lower %}
 {% set type = entry.type.handle|lower %}
 
-{% include [
+{{ include([
 	'entries/' ~ section ~ '/' ~ type ~ '.twig',
 	'entries/' ~ type ~ '.twig',
-] with {
-	entry,
-} only %}
+], {
+	entry: entry,
+}, false) }}

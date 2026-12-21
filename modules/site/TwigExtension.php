@@ -39,7 +39,7 @@ class TwigExtension extends AbstractExtension
 					$parts = preg_split('/\s+/', trim($matches[3]), -1, PREG_SPLIT_NO_EMPTY);
 
 					return implode(' ', array_map(
-						static fn(string $part): string => $prefix . $separator . $part,
+						static fn (string $part): string => $prefix . $separator . $part,
 						$parts
 					));
 				},
