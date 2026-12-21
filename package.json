@@ -8,7 +8,6 @@
 	},
 	"scripts": {
 		"dev": "vp dev",
-		"preview": "vp preview",
 		"build": "vp build",
 		"prepare": "concurrently --group --prefix-colors 'auto' 'pnpm:prepare:*'",
 		"prepare:husky": "husky",
