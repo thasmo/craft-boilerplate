@@ -9,7 +9,7 @@ additional_hostnames:
 additional_fqdns: []
 database:
   type: postgres
-  version: "17"
+  version: "18"
 use_dns_when_possible: true
 composer_version: "2"
 nodejs_version: "auto"
