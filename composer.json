@@ -10,6 +10,12 @@
 	"minimum-stability": "dev",
 	"prefer-stable": true,
 	"require": {
+		"php": "^8.5",
+		"ext-bcmath": "*",
+		"ext-gd": "*",
+		"ext-intl": "*",
+		"ext-pdo_pgsql": "*",
+		"ext-zip": "*",
 		"craftcms/ckeditor": "^5.4.0",
 		"craftcms/cms": "^5.0.0",
 		"nystudio107/craft-vite": "^5.0",
