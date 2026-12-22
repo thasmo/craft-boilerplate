@@ -14,6 +14,7 @@ const origin = /https?:\/\/(.+)?(\.ddev\.site)(?::\d+)?$/;
 
 export default defineConfig(({ command }) => {
 	return {
+		publicDir: false,
 		build: {
 			target: 'esnext',
 			manifest: true,
