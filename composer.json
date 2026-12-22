@@ -13,7 +13,6 @@
 		"php": "^8.5",
 		"ext-bcmath": "*",
 		"ext-gd": "*",
-		"ext-imagick": "*",
 		"ext-intl": "*",
 		"ext-pdo_pgsql": "*",
 		"ext-zip": "*",
