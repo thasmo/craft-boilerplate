@@ -117,7 +117,7 @@ applications:
 
 services:
   postgresql:
-    type: postgresql:17
+    type: postgresql:18
     container_profile: HIGH_MEMORY
   redis:
     type: redis-persistent:8.0
