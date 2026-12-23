@@ -22,3 +22,7 @@ voidzero
 libc
 tinyglobby
 tsrs
+bcmath
+pcntl
+exif
+imagick
