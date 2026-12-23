@@ -5,13 +5,13 @@ set -euo pipefail
 : "${COOLIFY_URL:?}" "${COOLIFY_TOKEN:?}" "${COOLIFY_PROJECT_UUID:?}" "${COOLIFY_DESTINATION_UUID:?}" "${PREVIEW_DOMAIN:?}"
 [[ ${PR_NUMBER:?} =~ ^[0-9]+$ ]] || { echo "Invalid pull request number" >&2; exit 1; }
 
-preview="pr-$PR_NUMBER"
+preview="preview-$PR_NUMBER"
 # Renamed to $preview once complete, so an interrupted setup is never mistaken for a preview.
 setup="$preview-setup"
 project="projects/$COOLIFY_PROJECT_UUID"
 source_environment=${COOLIFY_SOURCE_ENVIRONMENT:-stage}
-# Idle clone of a source application that is attached to the volumes of that application.
-helper="$preview-volume-source"
+# Name suffix of an idle clone of a source application that is attached to the volumes of that application.
+helper=-volume-source
 poll_seconds=${POLL_SECONDS:-10}
 created=()
 # jq function that applies $replacements, longest text first, since a domain can be part of another one.
@@ -59,7 +59,7 @@ wait_for() {
 deletion() {
 	local volumes=true
 	# Deleting the helper with its volumes would delete those of the source.
-	[[ $3 == "$helper" ]] && volumes=false
+	[[ $3 == *"$helper" ]] && volumes=false
 	# Docker cleanup is server-wide and would also prune images of other environments.
 	echo "$1/$2?delete_volumes=$volumes&docker_cleanup=false"
 }
@@ -87,6 +87,15 @@ rollback() {
 	done
 	api DELETE "$project/environments/$setup" >/dev/null || true
 	exit 1
+}
+
+# Usage: preview_name <name>; project-stage-queue becomes project-preview-1-queue, other names get a prefix.
+preview_name() {
+	if [[ $1 == *"-$source_environment-"* ]]; then
+		echo "${1/"-$source_environment-"/"-$preview-"}"
+	else
+		echo "$preview-$1"
+	fi
 }
 
 # Usage: clone <applications|databases> <source uuid> <name> [copy volumes]; sets $uuid.
@@ -150,7 +159,7 @@ back_up() {
 clone_database() {
 	local details backups backup
 	details=$(jq --arg uuid "$1" '(.postgresqls + .mysqls + .mariadbs + .redis)[] | select(.uuid == $uuid)' <<<"$source")
-	clone databases "$1" "$preview-$2"
+	clone databases "$1" "$(preview_name "$2")"
 	api PATCH "databases/$uuid" "$(jq --arg password "$password" '{
 		"standalone-postgresql": "postgres_password", "standalone-mysql": "mysql_password",
 		"standalone-mariadb": "mariadb_password", "standalone-redis": "redis_password"
@@ -169,7 +178,8 @@ clone_database() {
 
 # Usage: clone_application <uuid> <name>; extends $volumes.
 clone_application() {
-	local storages path volume copy='' helper_uuid variables settings
+	local storages path volume name copy='' helper_uuid variables settings
+	name=$(preview_name "$2")
 	storages=$(api GET "applications/$1/storages" | jq -r '.persistent_storages[] | "\(.mount_path) \(.name)"')
 	while read -r path volume; do
 		[[ -z $volume || ${volumes[$volume]:-} ]] || copy=true
@@ -177,16 +187,16 @@ clone_application() {
 
 	if [[ $copy ]]; then
 		# Coolify stops and redeploys a running application to copy its volumes, so an idle helper stands in for it.
-		clone applications "$1" "$helper"; helper_uuid=$uuid
+		clone applications "$1" "$name$helper"; helper_uuid=$uuid
 		# GitHub events must not start the helper on the volumes of the source.
 		api PATCH "applications/$helper_uuid" '{"is_auto_deploy_enabled": false, "is_preview_deployments_enabled": false}' >/dev/null
 		while read -r path volume; do
 			mount "$helper_uuid" "$path" "$volume"
 		done <<<"$storages"
-		clone applications "$helper_uuid" "$preview-$2" true
-		api DELETE "$(deletion applications "$helper_uuid" "$helper")" >/dev/null
+		clone applications "$helper_uuid" "$name" true
+		api DELETE "$(deletion applications "$helper_uuid" "$name$helper")" >/dev/null
 	else
-		clone applications "$1" "$preview-$2"
+		clone applications "$1" "$name"
 	fi
 
 	# Applications that share a volume in the source share its copy.
@@ -220,7 +230,7 @@ create() {
 	local -A dumps=() databases=() volumes=()
 	# Clones of other pull requests are in the source environment until they are moved.
 	source=$(api GET "$project/$source_environment" |
-		jq 'map_values(if type == "array" then map(select(.name | test("^pr-[0-9]+-") | not)) else . end)')
+		jq 'map_values(if type == "array" then map(select(.name | test("(^|-)preview-[0-9]+-") | not)) else . end)')
 	check "$source"
 	list=$(resources "$source")
 
@@ -232,7 +242,7 @@ create() {
 	trap rollback EXIT
 	environment=$(api POST "$project/environments" "$(jq -n --arg name "$setup" '{name: $name}')" | jq -er .uuid)
 
-	# Old and new text in the variables and domains, e.g. app.stage.example.com becomes app-pr-1.preview.example.com.
+	# Old and new text in the variables and domains, e.g. app.stage.example.com becomes app-preview-1.preview.example.com.
 	replacements=$(jq --arg suffix "-$preview.$PREVIEW_DOMAIN" '[.applications[].fqdn // empty | split(",")[]
 		| capture("://(?<host>[^/:]+)").host | [., split(".")[0] + $suffix]]' <<<"$source")
 	# One password for all databases, since the source may use one for several.
