@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Clones the Coolify stage environment for a pull request, or removes the clone.
+# Clones a Coolify environment for a pull request, or removes the clone.
 set -euo pipefail
 
 : "${COOLIFY_URL:?}" "${COOLIFY_TOKEN:?}" "${COOLIFY_PROJECT_UUID:?}" "${COOLIFY_DESTINATION_UUID:?}" "${PREVIEW_DOMAIN:?}"
@@ -9,10 +9,16 @@ preview="pr-$PR_NUMBER"
 # Renamed to $preview once complete, so an interrupted setup is never mistaken for a preview.
 setup="$preview-setup"
 project="projects/$COOLIFY_PROJECT_UUID"
-# Idle clone of the stage application that is attached to the files volume of stage.
-helper="$preview-files-source"
+source_environment=${COOLIFY_SOURCE_ENVIRONMENT:-stage}
+# Idle clone of a source application that is attached to the volumes of that application.
+helper="$preview-volume-source"
 poll_seconds=${POLL_SECONDS:-10}
 created=()
+# jq function that applies $replacements, longest text first, since a domain can be part of another one.
+replace=$(cat <<'JQ'
+def replace: reduce ($replacements | sort_by(-(.[0] | length)))[] as [$old, $new] (.; split($old) | join($new));
+JQ
+)
 
 api() {
 	local method=$1 path=$2 body=${3:-} response options=(--fail-with-body)
@@ -30,10 +36,10 @@ environment_uuid() {
 	api GET "$project/environments" | jq -r --arg name "$1" '.[] | select(.name == $name) | .uuid'
 }
 
-# Usage: resource <environment json> <relation> <name>
-resource() {
-	jq -er --arg relation "$2" --arg name "$3" '.[$relation][] | select(.name == $name) | .uuid' <<<"$1" ||
-		{ echo "No resource named $3 in $2" >&2; return 1; }
+# Usage: resources <environment json>; prints "<applications|databases> <uuid> <name>" lines.
+resources() {
+	jq -r '((.postgresqls + .mysqls + .mariadbs + .redis)[] | "databases \(.uuid) \(.name)"),
+		(.applications[] | "applications \(.uuid) \(.name)")' <<<"$1"
 }
 
 # Usage: wait_for <path> <jq filter> <success pattern> <failure pattern>
@@ -52,23 +58,23 @@ wait_for() {
 # Usage: deletion <applications|databases> <uuid> <name>
 deletion() {
 	local volumes=true
-	# Deleting the helper with its volumes would delete the files of stage.
+	# Deleting the helper with its volumes would delete those of the source.
 	[[ $3 == "$helper" ]] && volumes=false
 	# Docker cleanup is server-wide and would also prune images of other environments.
 	echo "$1/$2?delete_volumes=$volumes&docker_cleanup=false"
 }
 
 remove() {
-	local environment_name environment resources kind uuid name
+	local environment_name environment details list kind uuid name
 	for environment_name in "$preview" "$setup"; do
 		environment=$(environment_uuid "$environment_name")
 		[[ $environment ]] || continue
-		resources=$(api GET "$project/$environment" | jq -r '
-			(.applications[] | "applications \(.uuid) \(.name)"), ((.postgresqls + .redis)[] | "databases \(.uuid) \(.name)")')
+		details=$(api GET "$project/$environment")
+		list=$(resources "$details")
 		while read -r kind uuid name; do
 			[[ $uuid ]] || continue
 			api DELETE "$(deletion "$kind" "$uuid" "$name")" >/dev/null
-		done <<<"$resources"
+		done <<<"$list"
 		api DELETE "$project/environments/$environment" >/dev/null
 	done
 }
@@ -84,7 +90,7 @@ rollback() {
 }
 
 # Usage: clone <applications|databases> <source uuid> <name> [copy volumes]; sets $uuid.
-# Clones start out in stage, so their names must differ from those of the originals.
+# Clones start out in the source environment, so their names must differ from those of the originals.
 clone() {
 	uuid=$(api POST "$1/$2/clone" "$(jq -n --arg destination "$COOLIFY_DESTINATION_UUID" --arg name "$3" \
 		--argjson volumes "${4:-false}" '{destination_uuid: $destination, name: $name, clone_volumes: $volumes}')" | jq -er .uuid)
@@ -94,106 +100,167 @@ clone() {
 	api POST "$1/$uuid/move" "$(jq -n --arg environment "$environment" '{environment_uuid: $environment}')" >/dev/null
 }
 
-# Usage: files_volume <application uuid> <field>
-files_volume() {
-	api GET "applications/$1/storages" |
-		jq -er --arg field "$2" '.persistent_storages[] | select(.mount_path == "/app/web/files") | .[$field]'
-}
-
-# Usage: mount_files_of <application uuid> <uuid of the application that owns the files>
-mount_files_of() {
-	local storage volume
-	storage=$(files_volume "$1" uuid)
-	volume=$(files_volume "$2" name)
-	api PATCH "applications/$1/storages" "$(jq -n --arg uuid "$storage" --arg name "$volume" \
+# Usage: mount <application uuid> <mount path> <volume>
+mount() {
+	local storage
+	storage=$(api GET "applications/$1/storages" |
+		jq -er --arg path "$2" '.persistent_storages[] | select(.mount_path == $path) | .uuid')
+	api PATCH "applications/$1/storages" "$(jq -n --arg uuid "$storage" --arg name "$3" \
 		'{type: "persistent", uuid: $uuid, name: $name}')" >/dev/null
 }
 
-create() {
-	local stage environment uuid stage_postgres stage_redis stage_application stage_queue helper_uuid postgres redis application queue
-	local postgres_password redis_password backup backups executions previous dump import variables domains
-	stage=$(api GET "$project/stage")
-	stage_postgres=$(resource "$stage" postgresqls postgresql)
-	stage_redis=$(resource "$stage" redis redis)
-	stage_application=$(resource "$stage" applications application)
-	stage_queue=$(resource "$stage" applications queue)
+# Usage: check <environment json>; fails if a preview would miss or share something of the source.
+check() {
+	local problems list kind uuid name
+	problems=$(jq -r '
+		(.postgresqls + .mysqls + .mariadbs + .redis) as $databases |
+		((.services + .mongodbs)[] | "\(.name): this type of resource is not supported"),
+		(($databases + .applications)[] | select(.is_public or .ports_mappings) | "\(.name): the public port is already in use"),
+		($databases[] | select(.internal_db_url // "" | test("://[^:]*:[a-zA-Z0-9]{16,}@") | not)
+			| "\(.name): the password is not readable, or not 16 or more letters and digits"),
+		([.applications[].fqdn // empty | split(",")[] | capture("://(?<label>[^./:]+)").label] | group_by(.)[] | select(length > 1)
+			| "\(.[0]): several domains start with this label")' <<<"$1")
+	list=$(resources "$1")
+	while read -r kind uuid name; do
+		problems+=$(api GET "$kind/$uuid/storages" | jq -r --arg name "$name" '
+			select((.file_storages | length > 0) or any(.persistent_storages[]; .host_path))
+			| "\n\($name): only volumes are supported as storages"')
+		[[ $kind == applications ]] || continue
+		problems+=$(api GET "applications/$uuid/envs" | jq -r --arg name "$name" '
+			.[] | select(.is_preview | not)
+			| select(.is_shown_once or (has("value") | not) or (.value // "" | test("\\{\\{ *environment\\.")))
+			| "\n\($name): \(.key) is locked, not readable or refers to a variable of the environment"')
+	done <<<"$list"
+	[[ -z $problems ]] || { printf 'Cannot clone %s:\n%s\n' "$source_environment" "$problems" >&2; return 1; }
+}
 
-	# A fresh backup matches the files.
-	backup=$(api GET "databases/$stage_postgres/backups" | jq -er '.[0].uuid')
-	executions="databases/$stage_postgres/backups/$backup/executions"
+# Usage: back_up <database uuid>; sets $dump.
+back_up() {
+	local backup executions previous
+	backup=$(api GET "databases/$1/backups" | jq -er '.[0].uuid') || { echo "Database $1 has no backup schedule" >&2; return 1; }
+	executions="databases/$1/backups/$backup/executions"
 	previous=$(api GET "$executions" | jq -r '.executions | max_by(.created_at) | .uuid')
-	api PATCH "databases/$stage_postgres/backups/$backup" '{"backup_now": true}' >/dev/null
+	api PATCH "databases/$1/backups/$backup" '{"backup_now": true}' >/dev/null
 	wait_for "$executions" ".executions | max_by(.created_at) | if .uuid == \"$previous\" then \"waiting\" else .status end" success failed
 	dump=$(api GET "$executions" | jq -er '.executions | map(select(.status == "success")) | max_by(.created_at) | .filename')
+}
+
+# Usage: clone_database <uuid> <name>; sets $uuid and extends $replacements.
+clone_database() {
+	local details password backups backup
+	details=$(jq --arg uuid "$1" '(.postgresqls + .mysqls + .mariadbs + .redis)[] | select(.uuid == $uuid)' <<<"$source")
+	clone databases "$1" "$preview-$2"
+	password=$(openssl rand -hex 24)
+	echo "::add-mask::$password"
+	api PATCH "databases/$uuid" "$(jq --arg password "$password" '{
+		"standalone-postgresql": "postgres_password", "standalone-mysql": "mysql_password",
+		"standalone-mariadb": "mariadb_password", "standalone-redis": "redis_password"
+	}[.database_type] as $field | {($field): $password}' <<<"$details")" >/dev/null
+	replacements=$(jq --argjson database "$details" --arg uuid "$uuid" --arg password "$password" '. + [
+		[$database.uuid, $uuid], [($database.internal_db_url | capture("://[^:]*:(?<old>[^@]+)@").old), $password]
+	]' <<<"$replacements")
+
+	# The clone inherits the backup schedules.
+	[[ ${dumps[$1]:-} ]] || return 0
+	backups=$(api GET "databases/$uuid/backups" | jq -r '.[].uuid')
+	for backup in $backups; do
+		api DELETE "databases/$uuid/backups/$backup" >/dev/null
+	done
+}
+
+# Usage: clone_application <uuid> <name>; extends $volumes.
+clone_application() {
+	local storages path volume copy='' helper_uuid variables settings
+	storages=$(api GET "applications/$1/storages" | jq -r '.persistent_storages[] | "\(.mount_path) \(.name)"')
+	while read -r path volume; do
+		[[ -z $volume || ${volumes[$volume]:-} ]] || copy=true
+	done <<<"$storages"
+
+	if [[ $copy ]]; then
+		# Coolify stops and redeploys a running application to copy its volumes, so an idle helper stands in for it.
+		clone applications "$1" "$helper"; helper_uuid=$uuid
+		# A push must not start the helper on the volumes of the source.
+		api PATCH "applications/$helper_uuid" '{"is_auto_deploy_enabled": false}' >/dev/null
+		while read -r path volume; do
+			mount "$helper_uuid" "$path" "$volume"
+		done <<<"$storages"
+		clone applications "$helper_uuid" "$preview-$2" true
+		api DELETE "$(deletion applications "$helper_uuid" "$helper")" >/dev/null
+	else
+		clone applications "$1" "$preview-$2"
+	fi
+
+	# Applications that share a volume in the source share its copy.
+	# shortcut: an application with shared and own volumes leaves an unused copy behind, clean up if that gets large.
+	while read -r path volume; do
+		[[ $volume ]] || continue
+		if [[ ${volumes[$volume]:-} ]]; then
+			mount "$uuid" "$path" "${volumes[$volume]}"
+		else
+			volumes[$volume]=$(api GET "applications/$uuid/storages" |
+				jq -er --arg path "$path" '.persistent_storages[] | select(.mount_path == $path) | .name')
+		fi
+	done <<<"$storages"
+
+	variables=$(api GET "applications/$uuid/envs" |
+		jq --argjson replacements "$replacements" --arg environment "$source_environment" "$replace"'
+			{data: [.[] | select((.is_preview | not) and .value) | .value as $old
+				| {key, value: (if $old == $environment then "preview" else $old | replace end)} | select(.value != $old)]}')
+	[[ $(jq '.data | length' <<<"$variables") == 0 ]] || api PATCH "applications/$uuid/envs/bulk" "$variables" >/dev/null
+
+	# This workflow deploys, so pushes must not deploy a second time through Coolify.
+	# Labels that Coolify does not manage would keep routing the domains of the source.
+	settings=$(jq --argjson replacements "$replacements" --arg uuid "$1" --arg branch "$PR_BRANCH" "$replace"'
+		.applications[] | select(.uuid == $uuid) | {git_branch: $branch, domains: (.fqdn // "" | replace),
+			is_auto_deploy_enabled: false, is_container_label_readonly_enabled: true}' <<<"$source")
+	api PATCH "applications/$uuid" "$settings" >/dev/null
+}
+
+create() {
+	local source list environment uuid kind id name dump import replacements
+	local -A dumps=() databases=() volumes=()
+	# Clones of other pull requests are in the source environment until they are moved.
+	source=$(api GET "$project/$source_environment" |
+		jq 'map_values(if type == "array" then map(select(.name | test("^pr-[0-9]+-") | not)) else . end)')
+	check "$source"
+	list=$(resources "$source")
+
+	# Fresh backups match the files. Redis starts empty.
+	for id in $(jq -r '(.postgresqls + .mysqls + .mariadbs)[].uuid' <<<"$source"); do
+		back_up "$id"; dumps[$id]=$dump
+	done
 
 	trap rollback EXIT
 	environment=$(api POST "$project/environments" "$(jq -n --arg name "$setup" '{name: $name}')" | jq -er .uuid)
 
-	clone databases "$stage_postgres" "$preview-postgresql"; postgres=$uuid
-	clone databases "$stage_redis" "$preview-redis"; redis=$uuid
-	# Coolify stops and redeploys a running application to copy its volumes, so an idle helper stands in for stage.
-	clone applications "$stage_application" "$helper"; helper_uuid=$uuid
-	# A push to main must not start the helper on the files of stage.
-	api PATCH "applications/$helper_uuid" '{"is_auto_deploy_enabled": false}' >/dev/null
-	mount_files_of "$helper_uuid" "$stage_application"
-	clone applications "$helper_uuid" "$preview-application" true; application=$uuid
-	api DELETE "$(deletion applications "$helper_uuid" "$helper")" >/dev/null
-	clone applications "$stage_queue" "$preview-queue"; queue=$uuid
+	# Old and new text in the variables and domains, e.g. app.stage.example.com becomes app-pr-1.preview.example.com.
+	replacements=$(jq --arg suffix "-$preview.$PREVIEW_DOMAIN" '[.applications[].fqdn // empty | split(",")[]
+		| capture("://(?<host>[^/:]+)").host | [., split(".")[0] + $suffix]]' <<<"$source")
+	while read -r kind id name; do
+		if [[ $kind == databases ]]; then
+			clone_database "$id" "$name"; databases[$id]=$uuid
+		else
+			clone_application "$id" "$name"
+		fi
+	done <<<"$list"
 
-	# The queue works on the files of the application, but its clone gets a volume of its own.
-	mount_files_of "$queue" "$application"
-
-	# The clone inherits the backup schedule of stage.
-	backups=$(api GET "databases/$postgres/backups" | jq -r '.[].uuid')
-	for backup in $backups; do
-		api DELETE "databases/$postgres/backups/$backup" >/dev/null
+	for uuid in "${databases[@]}"; do
+		api POST "databases/$uuid/start" >/dev/null
 	done
-
-	postgres_password=$(openssl rand -hex 24)
-	redis_password=$(openssl rand -hex 24)
-	echo "::add-mask::$postgres_password"
-	echo "::add-mask::$redis_password"
-	api PATCH "databases/$postgres" "$(jq -n --arg password "$postgres_password" '{postgres_password: $password}')" >/dev/null
-	api PATCH "databases/$redis" "$(jq -n --arg password "$redis_password" '{redis_password: $password}')" >/dev/null
-
-	# CRAFT_SECURITY_KEY stays the one of stage, which encrypted the imported data.
-	variables=$(jq -n \
-		--arg postgres "$postgres" --arg postgres_password "$postgres_password" \
-		--arg redis "$redis" --arg redis_password "$redis_password" \
-		--arg suffix "$preview.$PREVIEW_DOMAIN" '{
-			CRAFT_ENVIRONMENT: "preview",
-			CRAFT_DB_SERVER: $postgres,
-			CRAFT_DB_PASSWORD: $postgres_password,
-			REDIS_HOSTNAME: $redis,
-			REDIS_PASSWORD: $redis_password,
-			CRAFT_BASE_CP_URL: "https://craft-\($suffix)",
-			SITE_ALPHA_URL: "https://craft-alpha-\($suffix)",
-			SITE_BETA_URL: "https://craft-beta-\($suffix)",
-			SITE_GAMMA_URL: "https://craft-gamma-\($suffix)"
-		} | {data: to_entries | map(. + {is_runtime: true, is_buildtime: false})}')
-	domains=$(jq -r '[.data[] | select(.key | endswith("_URL")) | .value] | join(",")' <<<"$variables")
-
-	api PATCH "applications/$application/envs/bulk" "$variables" >/dev/null
-	api PATCH "applications/$queue/envs/bulk" "$variables" >/dev/null
-	# This workflow deploys, so pushes must not deploy a second time through Coolify.
-	api PATCH "applications/$application" "$(jq -n --arg branch "$PR_BRANCH" --arg domains "$domains" \
-		'{git_branch: $branch, domains: $domains, is_auto_deploy_enabled: false}')" >/dev/null
-	api PATCH "applications/$queue" "$(jq -n --arg branch "$PR_BRANCH" \
-		'{git_branch: $branch, domains: "", is_auto_deploy_enabled: false}')" >/dev/null
-
-	api POST "databases/$postgres/start" >/dev/null
-	api POST "databases/$redis/start" >/dev/null
-	wait_for "databases/$postgres" .status running:healthy ''
-	wait_for "databases/$redis" .status running:healthy ''
-
-	import=$(api POST "databases/$postgres/imports" "$(jq -n --arg path "$dump" '{source: "server", path: $path}')" | jq -er .id)
-	wait_for "databases/$postgres/imports/$import" .status finished 'error|killed|cancelled|closed'
+	for uuid in "${databases[@]}"; do
+		wait_for "databases/$uuid" .status running:healthy ''
+	done
+	for id in "${!dumps[@]}"; do
+		uuid=${databases[$id]}
+		import=$(api POST "databases/$uuid/imports" "$(jq -n --arg path "${dumps[$id]}" '{source: "server", path: $path}')" | jq -er .id)
+		wait_for "databases/$uuid/imports/$import" .status finished 'error|killed|cancelled|closed'
+	done
 	api PATCH "$project/environments/$environment" "$(jq -n --arg name "$preview" '{name: $name}')" >/dev/null
 	trap - EXIT
 }
 
 deploy() {
-	local environment details name application deployment deployments=()
+	local environment details list application urls deployment deployments=()
 	# Coolify rejects other names, but only halfway through the setup.
 	[[ ${PR_BRANCH:?} =~ ^[a-zA-Z0-9/_.-]+$ ]] || { echo "Coolify does not support the branch name $PR_BRANCH" >&2; exit 1; }
 	environment=$(environment_uuid "$preview")
@@ -203,16 +270,16 @@ deploy() {
 	fi
 
 	details=$(api GET "$project/$preview")
-	for name in application queue; do
-		application=$(resource "$details" applications "$preview-$name")
+	list=$(jq -r '.applications[].uuid' <<<"$details")
+	for application in $list; do
 		deployments+=("$(api POST "applications/$application/start" | jq -er .deployment_uuid)")
 	done
 
 	# Repeated on every run, so a failed attempt is made up for.
-	gh pr comment "$PR_NUMBER" --edit-last --create-if-none --body "Preview: https://craft-alpha-$preview.$PREVIEW_DOMAIN
-Control panel: https://craft-$preview.$PREVIEW_DOMAIN
+	urls=$(jq -r '.applications[].fqdn // empty | split(",")[] | "- " + sub(":[0-9]+"; "")' <<<"$details")
+	gh pr comment "$PR_NUMBER" --edit-last --create-if-none --body "Preview, available once the first deployment finishes:
 
-Available once the first deployment finishes."
+$urls"
 
 	for deployment in "${deployments[@]}"; do
 		wait_for "deployments/$deployment" .status 'finished|skipped' 'failed|cancelled-by-user'
