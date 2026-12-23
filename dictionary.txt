@@ -26,3 +26,6 @@ bcmath
 pcntl
 exif
 imagick
+coolify
+postgresqls
+argjson

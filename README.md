@@ -98,3 +98,17 @@ ddev vp build
 ```bash
 ddev logs --follow
 ```
+
+## Previews
+
+Pull requests from branches of this repository get their own clone of the Coolify `stage` environment. The database and files are copied from stage once, when the preview is created. Stage keeps running. Later pushes keep the data. The preview is removed when the pull request closes. Pull requests by bots are skipped.
+
+**configure github**
+
+```bash
+gh secret set COOLIFY_TOKEN # read, write, deploy, delete
+gh variable set COOLIFY_URL
+gh variable set COOLIFY_PROJECT_UUID
+gh variable set COOLIFY_DESTINATION_UUID
+gh variable set PREVIEW_DOMAIN
+```
