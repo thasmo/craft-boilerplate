@@ -26,3 +26,10 @@ bcmath
 pcntl
 exif
 imagick
+coolify
+postgresqls
+argjson
+mysqls
+mariadbs
+mongodbs
+dockercompose
