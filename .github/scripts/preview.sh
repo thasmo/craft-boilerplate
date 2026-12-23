@@ -32,7 +32,8 @@ environment_uuid() {
 
 # Usage: resource <environment json> <relation> <name>
 resource() {
-	jq -er --arg relation "$2" --arg name "$3" '.[$relation][] | select(.name == $name) | .uuid' <<<"$1"
+	jq -er --arg relation "$2" --arg name "$3" '.[$relation][] | select(.name == $name) | .uuid' <<<"$1" ||
+		{ echo "No resource named $3 in $2" >&2; return 1; }
 }
 
 # Usage: wait_for <path> <jq filter> <success pattern> <failure pattern>
@@ -109,11 +110,13 @@ mount_files_of() {
 }
 
 create() {
-	local stage environment uuid stage_postgres stage_application helper_uuid postgres redis application queue
-	local postgres_password redis_password backup executions previous dump import variables domains
+	local stage environment uuid stage_postgres stage_redis stage_application stage_queue helper_uuid postgres redis application queue
+	local postgres_password redis_password backup backups executions previous dump import variables domains
 	stage=$(api GET "$project/stage")
 	stage_postgres=$(resource "$stage" postgresqls postgresql)
+	stage_redis=$(resource "$stage" redis redis)
 	stage_application=$(resource "$stage" applications application)
+	stage_queue=$(resource "$stage" applications queue)
 
 	# A fresh backup matches the files.
 	backup=$(api GET "databases/$stage_postgres/backups" | jq -er '.[0].uuid')
@@ -127,19 +130,20 @@ create() {
 	environment=$(api POST "$project/environments" "$(jq -n --arg name "$setup" '{name: $name}')" | jq -er .uuid)
 
 	clone databases "$stage_postgres" "$preview-postgresql"; postgres=$uuid
-	clone databases "$(resource "$stage" redis redis)" "$preview-redis"; redis=$uuid
+	clone databases "$stage_redis" "$preview-redis"; redis=$uuid
 	# Coolify stops and redeploys a running application to copy its volumes, so an idle helper stands in for stage.
 	clone applications "$stage_application" "$helper"; helper_uuid=$uuid
 	mount_files_of "$helper_uuid" "$stage_application"
 	clone applications "$helper_uuid" "$preview-application" true; application=$uuid
 	api DELETE "$(deletion applications "$helper_uuid" "$helper")" >/dev/null
-	clone applications "$(resource "$stage" applications queue)" "$preview-queue"; queue=$uuid
+	clone applications "$stage_queue" "$preview-queue"; queue=$uuid
 
 	# The queue works on the files of the application, but its clone gets a volume of its own.
 	mount_files_of "$queue" "$application"
 
 	# The clone inherits the backup schedule of stage.
-	for backup in $(api GET "databases/$postgres/backups" | jq -r '.[].uuid'); do
+	backups=$(api GET "databases/$postgres/backups" | jq -r '.[].uuid')
+	for backup in $backups; do
 		api DELETE "databases/$postgres/backups/$backup" >/dev/null
 	done
 
@@ -194,10 +198,6 @@ deploy() {
 	if [[ -z $environment ]]; then
 		remove
 		create
-		gh pr comment "$PR_NUMBER" --body "Preview: https://craft-alpha-$preview.$PREVIEW_DOMAIN
-Control panel: https://craft-$preview.$PREVIEW_DOMAIN
-
-Available once the first deployment finishes."
 	fi
 
 	details=$(api GET "$project/$preview")
@@ -205,6 +205,13 @@ Available once the first deployment finishes."
 		application=$(resource "$details" applications "$preview-$name")
 		deployments+=("$(api POST "applications/$application/start" | jq -er .deployment_uuid)")
 	done
+
+	# Repeated on every run, so a failed attempt is made up for.
+	gh pr comment "$PR_NUMBER" --edit-last --create-if-none --body "Preview: https://craft-alpha-$preview.$PREVIEW_DOMAIN
+Control panel: https://craft-$preview.$PREVIEW_DOMAIN
+
+Available once the first deployment finishes."
+
 	for deployment in "${deployments[@]}"; do
 		wait_for "deployments/$deployment" .status 'finished|skipped' 'failed|cancelled-by-user'
 	done
