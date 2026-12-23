@@ -3,7 +3,7 @@
 	"steps": {
 		"extensions": {
 			"commands": [
-				"install-php-extensions bcmath gd intl pcntl pdo_pgsql zip"
+				"install-php-extensions bcmath exif gd imagick intl pcntl pdo_pgsql zip"
 			]
 		}
 	}
