@@ -22,3 +22,5 @@ voidzero
 libc
 tinyglobby
 tsrs
+bcmath
+pcntl

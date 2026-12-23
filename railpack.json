@@ -1,0 +1,10 @@
+{
+	"$schema": "https://schema.railpack.com",
+	"steps": {
+		"extensions": {
+			"commands": [
+				"install-php-extensions bcmath gd intl pcntl pdo_pgsql zip"
+			]
+		}
+	}
+}
