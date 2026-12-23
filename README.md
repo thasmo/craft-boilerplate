@@ -111,6 +111,8 @@ Everything outside of Coolify, such as an S3 bucket, is shared with the source e
 
 Create the GitHub environment `preview` and allow only the branch `main`. Limit the Coolify token to the project.
 
+GitHub blocks `pull_request_target` in public repositories by default. Add an Actions policy that allows this event for `.github/workflows/preview.yaml`.
+
 ```bash
 gh secret set COOLIFY_TOKEN --env preview # read, read:sensitive, write, deploy, delete
 gh variable set COOLIFY_URL

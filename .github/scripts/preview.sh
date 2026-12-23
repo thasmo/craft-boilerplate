@@ -115,6 +115,7 @@ check() {
 	problems=$(jq -r '
 		(.postgresqls + .mysqls + .mariadbs + .redis) as $databases |
 		((.services + .mongodbs)[] | "\(.name): this type of resource is not supported"),
+		(.applications[] | select(.build_pack == "dockercompose") | "\(.name): Docker Compose is not supported"),
 		(($databases + .applications)[] | select(.is_public or .ports_mappings) | "\(.name): the public port is already in use"),
 		($databases[] | select(.internal_db_url // "" | test("://[^:]*:[a-zA-Z0-9]{16,}@") | not)
 			| "\(.name): the password is not readable, or not 16 or more letters and digits"),
@@ -147,11 +148,9 @@ back_up() {
 
 # Usage: clone_database <uuid> <name>; sets $uuid and extends $replacements.
 clone_database() {
-	local details password backups backup
+	local details backups backup
 	details=$(jq --arg uuid "$1" '(.postgresqls + .mysqls + .mariadbs + .redis)[] | select(.uuid == $uuid)' <<<"$source")
 	clone databases "$1" "$preview-$2"
-	password=$(openssl rand -hex 24)
-	echo "::add-mask::$password"
 	api PATCH "databases/$uuid" "$(jq --arg password "$password" '{
 		"standalone-postgresql": "postgres_password", "standalone-mysql": "mysql_password",
 		"standalone-mariadb": "mariadb_password", "standalone-redis": "redis_password"
@@ -179,8 +178,8 @@ clone_application() {
 	if [[ $copy ]]; then
 		# Coolify stops and redeploys a running application to copy its volumes, so an idle helper stands in for it.
 		clone applications "$1" "$helper"; helper_uuid=$uuid
-		# A push must not start the helper on the volumes of the source.
-		api PATCH "applications/$helper_uuid" '{"is_auto_deploy_enabled": false}' >/dev/null
+		# GitHub events must not start the helper on the volumes of the source.
+		api PATCH "applications/$helper_uuid" '{"is_auto_deploy_enabled": false, "is_preview_deployments_enabled": false}' >/dev/null
 		while read -r path volume; do
 			mount "$helper_uuid" "$path" "$volume"
 		done <<<"$storages"
@@ -208,16 +207,16 @@ clone_application() {
 				| {key, value: (if $old == $environment then "preview" else $old | replace end)} | select(.value != $old)]}')
 	[[ $(jq '.data | length' <<<"$variables") == 0 ]] || api PATCH "applications/$uuid/envs/bulk" "$variables" >/dev/null
 
-	# This workflow deploys, so pushes must not deploy a second time through Coolify.
+	# This workflow deploys, so Coolify must not deploy on its own, nor stay on a pinned commit.
 	# Labels that Coolify does not manage would keep routing the domains of the source.
 	settings=$(jq --argjson replacements "$replacements" --arg uuid "$1" --arg branch "$PR_BRANCH" "$replace"'
-		.applications[] | select(.uuid == $uuid) | {git_branch: $branch, domains: (.fqdn // "" | replace),
-			is_auto_deploy_enabled: false, is_container_label_readonly_enabled: true}' <<<"$source")
+		.applications[] | select(.uuid == $uuid) | {git_branch: $branch, git_commit_sha: "HEAD", domains: (.fqdn // "" | replace),
+			is_auto_deploy_enabled: false, is_preview_deployments_enabled: false, is_container_label_readonly_enabled: true}' <<<"$source")
 	api PATCH "applications/$uuid" "$settings" >/dev/null
 }
 
 create() {
-	local source list environment uuid kind id name dump import replacements
+	local source list environment uuid kind id name dump import password replacements
 	local -A dumps=() databases=() volumes=()
 	# Clones of other pull requests are in the source environment until they are moved.
 	source=$(api GET "$project/$source_environment" |
@@ -236,6 +235,9 @@ create() {
 	# Old and new text in the variables and domains, e.g. app.stage.example.com becomes app-pr-1.preview.example.com.
 	replacements=$(jq --arg suffix "-$preview.$PREVIEW_DOMAIN" '[.applications[].fqdn // empty | split(",")[]
 		| capture("://(?<host>[^/:]+)").host | [., split(".")[0] + $suffix]]' <<<"$source")
+	# One password for all databases, since the source may use one for several.
+	password=$(openssl rand -hex 24)
+	echo "::add-mask::$password"
 	while read -r kind id name; do
 		if [[ $kind == databases ]]; then
 			clone_database "$id" "$name"; databases[$id]=$uuid
