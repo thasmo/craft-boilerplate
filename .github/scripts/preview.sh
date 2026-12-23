@@ -133,6 +133,8 @@ create() {
 	clone databases "$stage_redis" "$preview-redis"; redis=$uuid
 	# Coolify stops and redeploys a running application to copy its volumes, so an idle helper stands in for stage.
 	clone applications "$stage_application" "$helper"; helper_uuid=$uuid
+	# A push to main must not start the helper on the files of stage.
+	api PATCH "applications/$helper_uuid" '{"is_auto_deploy_enabled": false}' >/dev/null
 	mount_files_of "$helper_uuid" "$stage_application"
 	clone applications "$helper_uuid" "$preview-application" true; application=$uuid
 	api DELETE "$(deletion applications "$helper_uuid" "$helper")" >/dev/null
